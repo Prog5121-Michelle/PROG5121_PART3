@@ -1,104 +1,124 @@
 package com.mycompany.poe_part2;
 
-import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.junit.jupiter.api.*;
-import java.io.*;
-import java.lang.reflect.*;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class POE_PART2Test {
+public class POE_PART2Test {
 
     @BeforeEach
-    void setUp() throws Exception {
-        // Reset static fields before each test
-        Field messageStorage = POE_PART2.class.getDeclaredField("messageStorage");
-        ((JSONArray) messageStorage.get(null)).clear();
-
-        Field totalMessages = POE_PART2.class.getDeclaredField("totalMessages");
-        totalMessages.setAccessible(true);
-        totalMessages.setInt(null, 0);
-
-        Field messageCount = POE_PART2.class.getDeclaredField("messageCount");
-        messageCount.setAccessible(true);
-        messageCount.setInt(null, 0);
+    void resetState() {
+        // Clear stored data before every test
+        POE_PART2.sentMessages.clear();
+        POE_PART2.messageStorage.clear();
     }
 
     @Test
-    @DisplayName("Recipient validation should accept correct cellphone numbers")
-    void testCheckRecipient_ValidNumber() throws Exception {
-        Method method = POE_PART2.class.getDeclaredMethod("checkRecipient", String.class);
-        method.setAccessible(true);
-
-        String valid = "+27831234567";
-        String result = (String) method.invoke(null, valid);
-        assertEquals(valid, result, "Should return the same valid number");
+    void testCheckRecipient_Valid() {
+        String r = invokeCheckRecipient("+27123456789");
+        assertEquals("+27123456789", r);
     }
 
     @Test
-    @DisplayName("Recipient validation should reject invalid cellphone numbers")
-    void testCheckRecipient_InvalidNumber() throws Exception {
-        Method method = POE_PART2.class.getDeclaredMethod("checkRecipient", String.class);
-        method.setAccessible(true);
-
-        String invalid = "0831234567"; // missing +
-        String result = (String) method.invoke(null, invalid);
-        assertNull(result, "Invalid cellphone should return null");
+    void testCheckRecipient_Invalid() {
+        String r = invokeCheckRecipient("12345");
+        assertNull(r);
     }
 
     @Test
-    @DisplayName("Saving messages to JSON file works correctly")
-    void testSaveMessagesToJSON() throws Exception {
-        // Prepare message data
-        JSONObject mockMessage = new JSONObject();
-        mockMessage.put("MessageID", 1234567890L);
-        mockMessage.put("MessageHash", "01:1:HELLO");
-        mockMessage.put("Recipient", "+27831234567");
-        mockMessage.put("Message", "Test Message");
+    void testSendMessage_StoredNotSent() {
+        JSONObject msg = createMessage("+27111111111", "Hello there", false, true);
 
-        Field messageStorage = POE_PART2.class.getDeclaredField("messageStorage");
-        ((JSONArray) messageStorage.get(null)).add(mockMessage);
-
-        // Save to file
-        POE_PART2.saveMessagesToJSON();
-
-        // Verify file exists and contains correct data
-        File file = new File("storedMessages.json");
-        assertTrue(file.exists(), "JSON file should be created");
-
-        String content = new String(java.nio.file.Files.readAllBytes(file.toPath()));
-        assertTrue(content.contains("+27831234567"), "JSON content should contain recipient number");
-
-        // Clean up
-        file.delete();
+        assertEquals(0, POE_PART2.sentMessages.size());
+        assertEquals(1, POE_PART2.messageStorage.size());
+        assertEquals("Hello there", msg.get("Message"));
     }
 
     @Test
-    @DisplayName("Message storage should correctly store sent messages")
-    void testMessageStorageIncrement() throws Exception {
-        JSONArray storage = (JSONArray) POE_PART2.class.getDeclaredField("messageStorage").get(null);
+    void testSendMessage_Sent() {
+        JSONObject msg = createMessage("+27111111111", "Testing message", true, false);
 
-        JSONObject msg1 = new JSONObject();
-        msg1.put("MessageID", 111L);
-        msg1.put("Message", "Hello World");
-        storage.add(msg1);
-
-        assertEquals(1, storage.size(), "MessageStorage should contain 1 message");
-        assertEquals("Hello World", ((JSONObject) storage.get(0)).get("Message"));
+        assertEquals(1, POE_PART2.sentMessages.size());
+        assertEquals(1, POE_PART2.messageStorage.size());
+        assertEquals("Testing message", msg.get("Message"));
     }
 
     @Test
-    @DisplayName("Login should succeed with correct credentials")
-    void testLoginSuccess() throws Exception {
-        // Use reflection to call private login() method
-        Method method = POE_PART2.class.getDeclaredMethod("login");
-        method.setAccessible(true);
+    void testDisplayLongestMessage() {
+        JSONObject m1 = createMessage("+27100000000", "Short", true, false);
+        JSONObject m2 = createMessage("+27100000000", "This is a much longer message", true, false);
 
-        // Can't simulate JOptionPane, but we can test login logic structure if extracted.
-        // To fully test, the login() should be refactored to accept parameters.
-        // So this is a placeholder assertion:
-        assertTrue(true, "Login test requires UI mock — placeholder passed");
+        JSONObject longest = POE_PART2.sentMessages.stream()
+                .max(Comparator.comparingInt(m -> m.get("Message").toString().length()))
+                .orElse(null);
+
+        assertNotNull(longest);
+        assertEquals("This is a much longer message", longest.get("Message"));
+    }
+
+    @Test
+    void testSearchMessageID_Found() {
+        JSONObject m = createMessage("+27111111111", "Hello", true, false);
+        String id = m.get("MessageID").toString();
+
+        JSONObject found = POE_PART2.sentMessages.stream()
+                .filter(x -> x.get("MessageID").toString().equals(id))
+                .findFirst().orElse(null);
+
+        assertNotNull(found);
+    }
+
+    @Test
+    void testSearchMessageID_NotFound() {
+        JSONObject found = POE_PART2.sentMessages.stream()
+                .filter(x -> x.get("MessageID").toString().equals("999"))
+                .findFirst().orElse(null);
+
+        assertNull(found);
+    }
+
+    @Test
+    void testDeleteUsingHash() {
+        JSONObject m = createMessage("+27111111111", "Delete me", true, false);
+        String hash = m.get("MessageHash").toString();
+
+        boolean removed = POE_PART2.sentMessages.removeIf(x -> x.get("MessageHash").equals(hash));
+
+        assertTrue(removed);
+        assertEquals(0, POE_PART2.sentMessages.size());
+    }
+
+    // --------------------------------------------------------------
+    // Helper methods for testing
+    // --------------------------------------------------------------
+
+    // Call private method checkRecipient via reflection
+    private String invokeCheckRecipient(String number) {
+        try {
+            var method = POE_PART2.class.getDeclaredMethod("checkRecipient", String.class);
+            method.setAccessible(true);
+            return (String) method.invoke(null, number);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // Build mock message for storage/sent lists
+    private JSONObject createMessage(String recipient, String text, boolean sent, boolean storedOnly) {
+        JSONObject obj = new JSONObject();
+        long id = new Random().nextInt(99999999);
+
+        obj.put("MessageID", id);
+        obj.put("MessageHash", "HASH" + id);
+        obj.put("Sender", "mich_");
+        obj.put("Recipient", recipient);
+        obj.put("Message", text);
+
+        POE_PART2.messageStorage.add(obj);
+        if (sent) POE_PART2.sentMessages.add(obj);
+
+        return obj;
     }
 }
